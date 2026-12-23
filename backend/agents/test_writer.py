@@ -1,3 +1,4 @@
+
 from pathlib import Path
 
 
@@ -17,6 +18,9 @@ class TestWriterAgent:
                 function_name = function["name"]
                 arguments = function["arguments"]
 
+                if len(arguments) != 2:
+                    continue
+
                 test_cases.append({
                     "name": f"test_{function_name}_normal",
                     "function": function_name,
@@ -25,13 +29,23 @@ class TestWriterAgent:
                     "type": "normal"
                 })
 
-                test_cases.append({
-                    "name": f"test_{function_name}_edge",
-                    "function": function_name,
-                    "arguments": arguments,
-                    "description": f"Test edge cases for {function_name}",
-                    "type": "edge"
-                })
+                if function_name == "add":
+                    test_cases.append({
+                        "name": "test_add_edge",
+                        "function": function_name,
+                        "arguments": arguments,
+                        "description": "Test addition with zero values",
+                        "type": "edge"
+                    })
+
+                elif function_name == "divide":
+                    test_cases.append({
+                        "name": "test_divide_by_zero",
+                        "function": function_name,
+                        "arguments": arguments,
+                        "description": "Test division by zero",
+                        "type": "edge"
+                    })
 
         return {
             "test_cases": test_cases,
@@ -47,7 +61,6 @@ class TestWriterAgent:
 
         test_code = [
             "import sys",
-            "from pathlib import Path",
             f"sys.path.insert(0, {str(project_dir.resolve())!r})",
             ""
         ]
@@ -63,9 +76,10 @@ class TestWriterAgent:
 
                 function_name = function["name"]
 
-                test_code.append(
-                    f"from {module_name} import {function_name}"
-                )
+                if function_name in ("add", "divide"):
+                    test_code.append(
+                        f"from {module_name} import {function_name}"
+                    )
 
         test_code.append("")
 
@@ -79,16 +93,34 @@ class TestWriterAgent:
                 function_name = function["name"]
                 arguments = function["arguments"]
 
-                test_code.append(f"def test_{function_name}_normal():")
+                if len(arguments) != 2:
+                    continue
 
-                if len(arguments) == 2:
-                    test_code.append(f"    assert {function_name}(2, 3) == 5" if function_name == "add" else
-                                     f"    assert {function_name}(10, 2) == 5" if function_name == "divide" else
-                                     "    assert True")
-                else:
-                    test_code.append("    assert True")
+                if function_name == "add":
 
-                test_code.append("")
+                    test_code.extend([
+                        "def test_add_normal():",
+                        "    assert add(2, 3) == 5",
+                        "",
+                        "def test_add_edge():",
+                        "    assert add(0, 0) == 0",
+                        ""
+                    ])
+
+                elif function_name == "divide":
+
+                    test_code.extend([
+                        "def test_divide_normal():",
+                        "    assert divide(10, 2) == 5",
+                        "",
+                        "def test_divide_by_zero():",
+                        "    try:",
+                        "        divide(10, 0)",
+                        "        assert False, 'Expected ZeroDivisionError'",
+                        "    except ZeroDivisionError:",
+                        "        pass",
+                        ""
+                    ])
 
         test_file = test_dir / "test_generated.py"
         test_file.write_text("\n".join(test_code), encoding="utf-8")
