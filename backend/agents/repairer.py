@@ -25,6 +25,14 @@ class RepairerAgent:
         if debugging_result.get("status") != "analysis_completed":
             return result
 
+        framework = debugging_result.get("framework", "pytest")
+
+        allowed_suffixes = (
+            {".html", ".htm", ".css", ".js"}
+            if framework == "playwright"
+            else {".py"}
+        )
+
         candidates = debugging_result.get("repair_candidates", [])
 
         if not candidates:
@@ -69,7 +77,7 @@ class RepairerAgent:
                     relative.is_absolute()
                     or relative.drive
                     or ".." in relative.parts
-                    or relative.suffix.lower() != ".py"
+                    or relative.suffix.lower() not in allowed_suffixes
                     or relative.stem.lower().startswith("test_")
                     or relative.stem.lower().endswith("_test")
                     or relative.name.lower() == "conftest.py"
@@ -124,6 +132,8 @@ Do not invoke tools, execute code or modify files.
 Propose minimal source code edits supported by the diagnosis.
 Do not modify tests or weaken validation.
 Preserve existing interfaces and unrelated behaviour.
+For web applications, preserve valid HTML, CSS and
+JavaScript syntax, existing selectors and asset references.
 Combine duplicate fixes for the same root cause.
 
 Return only valid JSON:
@@ -146,6 +156,7 @@ Input data:
 """
 
             prompt += json.dumps({
+                "framework": framework,
                 "source_files": source_files,
                 "diagnoses": candidates
             }, ensure_ascii=False)
@@ -225,7 +236,8 @@ Input data:
                 if updated[name] == source_files[name]:
                     raise ValueError("Patch has no net effect")
 
-                compile(updated[name], str(paths[name]), "exec")
+                if paths[name].suffix.lower() == ".py":
+                    compile(updated[name], str(paths[name]), "exec")
 
                 if paths[name].read_bytes() != originals[name]:
                     raise ValueError("Source changed during repair generation")

@@ -138,6 +138,7 @@ class Orchestrator:
             }
 
         test_file = test_result["test_file"]
+        framework = test_result["framework"]
 
         pytest_result = {
             "test_file": test_file,
@@ -152,7 +153,8 @@ class Orchestrator:
 
         execution_result = self.executor.execute_tests(
             test_file,
-            project_path
+            project_path,
+            framework=framework
         )
 
         workflow_status = None
@@ -223,7 +225,8 @@ class Orchestrator:
 
                 retest_result = self.executor.execute_tests(
                     test_file,
-                    project_path
+                    project_path,
+                    framework=framework
                 )
 
             except Exception as error:

@@ -1,0 +1,15 @@
+FROM python:3.12-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends libatomic1
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
+
+RUN pip install --no-cache-dir pytest pytest-playwright
+
+RUN python -m playwright install --with-deps --only-shell chromium
+
+WORKDIR /workspace
+
+USER 10001:10001
+
+CMD ["python", "--version"]

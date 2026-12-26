@@ -33,6 +33,8 @@ class DebuggerAgent:
         test_file=None
     ):
 
+        framework = execution_result.get("framework", "pytest")
+
         if execution_result.get("passed"):
             return {
                 "has_errors": False,
@@ -56,6 +58,7 @@ class DebuggerAgent:
 
         result = {
             "has_errors": True,
+            "framework": framework,
             "failed_tests": failed_tests,
             "root_causes": [],
             "repair_candidates": [],
@@ -109,7 +112,19 @@ class DebuggerAgent:
             source_files = {}
             total_chars = 0
 
-            for file_path in sorted(project_dir.rglob("*.py")):
+            supported_suffixes = (
+                {".html", ".htm", ".css", ".js"}
+                if framework == "playwright"
+                else {".py"}
+            )
+
+            for file_path in sorted(project_dir.rglob("*")):
+
+                if (
+                    not file_path.is_file()
+                    or file_path.suffix.lower() not in supported_suffixes
+                ):
+                    continue
 
                 relative_path = file_path.relative_to(project_dir)
 
@@ -173,6 +188,16 @@ Do not assume that every failed test proves a source bug.
 Compare test expectations against documented requirements.
 Do not invent evidence or requirements.
 
+If the generated test uses an invalid assertion method,
+incorrect expectation or incorrect API, classify it as
+incorrect_test rather than source_bug.
+
+For non-source defects, use null or the exact relative
+path of the relevant supplied file. For a generated test
+defect, use the test file path from the failed test ID.
+Do not invent file paths.
+Only application source defects may be source_bug.
+
 Return only valid JSON in this format:
 
 {
@@ -180,7 +205,7 @@ Return only valid JSON in this format:
         {
             "test_id": "Exact failed test identifier",
             "category": "source_bug",
-            "file": "Relative source file path or null",
+            "file": "Relative source or generated test file path, or null",
             "evidence": "Evidence supporting the diagnosis",
             "possible_cause": "Explanation of the failure",
             "suggestion": "Recommended action",
@@ -191,9 +216,23 @@ Return only valid JSON in this format:
 
 Confidence must be high, medium or low.
 Provide one diagnosis for every supplied failed test.
-
-Input data:
 """
+
+            if framework == "playwright":
+
+                prompt += """
+Analyse browser failures using the supplied HTML, CSS,
+JavaScript and Playwright assertions.
+
+Distinguish incorrect selectors, JavaScript logic errors,
+missing elements, incorrect styling and responsive layout
+problems from incorrect test expectations.
+
+Recommend source repairs only when supported by evidence.
+Do not treat browser startup or environment errors as source bugs.
+"""
+
+            prompt += "\nInput data:\n"
 
             prompt += json.dumps({
                 "failed_tests": failed_tests,
@@ -263,7 +302,28 @@ Input data:
                         raise ValueError("Invalid source file")
 
                     if source_file not in source_files:
-                        raise ValueError("Unknown source file")
+
+                        relative_test_file = None
+
+                        if project_path is not None and test_file is not None:
+                            try:
+                                relative_test_file = (
+                                    Path(test_file).resolve()
+                                    .relative_to(Path(project_path).resolve())
+                                    .as_posix()
+                                )
+                            except ValueError:
+                                pass
+
+                        valid_test_reference = (
+                            cause["category"] != "source_bug"
+                            and relative_test_file is not None
+                            and source_file.replace("\\\\", "/")
+                            == relative_test_file
+                        )
+
+                        if not valid_test_reference:
+                            raise ValueError("Unknown source file")
 
                 diagnosed_tests.append(cause["test_id"])
 
