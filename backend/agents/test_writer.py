@@ -130,7 +130,85 @@ class TestWriterAgent:
 
         return test_code, sorted(set(removed))
 
-    def generate_tests(
+    @staticmethod
+    def _find_weak_python_tests(syntax_tree, test_cases):
+
+        cases = {
+            case["name"]: case for case in test_cases
+        }
+
+        problems = []
+
+        for node in syntax_tree.body:
+
+            if not isinstance(node, ast.FunctionDef):
+                continue
+
+            if not node.name.startswith("test_"):
+                continue
+
+            case = cases.get(node.name, {})
+            expected = case.get("expected_result", "").lower()
+
+            assertions = [
+                item for item in ast.walk(node)
+                if isinstance(item, ast.Assert)
+            ]
+
+            type_only = assertions and all(
+                isinstance(item.test, ast.Call)
+                and isinstance(item.test.func, ast.Name)
+                and item.test.func.id in {
+                    "isinstance", "issubclass"
+                }
+                for item in assertions
+            )
+
+            if type_only and case.get("type") != "type_check":
+                problems.append(
+                    f"{node.name}: only checks the result type"
+                )
+
+            if (
+                "based on implementation" in expected
+                or "depending on implementation" in expected
+            ):
+                problems.append(
+                    f"{node.name}: ambiguous expected behaviour"
+                )
+
+        return problems
+
+
+    def generate_tests(self, project_path: str, planning_result: dict):
+
+        result = self._generate_tests_once(
+            project_path, planning_result
+        )
+
+        result["generation_attempts"] = 1
+
+        if (
+            result.get("status") == "error"
+            and str(result.get("error", "")).startswith(
+                (
+                    "Planned tests missing from generated code:",
+                    "Weak generated tests:"
+                )
+            )
+        ):
+            initial_error = result["error"]
+
+            result = self._generate_tests_once(
+                project_path, planning_result
+            )
+
+            result["generation_attempts"] = 2
+            result["initial_generation_error"] = initial_error
+
+        return result
+
+    def _generate_tests_once(
         self,
         project_path: str,
         planning_result: dict
@@ -275,6 +353,26 @@ files, or modify the project.
 Requirements:
 
 1. Generate tests based on intended behaviour.
+
+   Documented requirements, docstrings and comments take
+   precedence over incorrect implementation behaviour.
+
+   Verify planner findings against the actual requirements.
+   For every documented defect, generate a regression test
+   with a concrete expected result.
+
+   Assert correct values, exceptions or observable effects.
+   Do not accept multiple conflicting outcomes when a
+   requirement specifies one correct result.
+
+   Do not use isinstance or type checks alone when testing
+   calculations, business rules or functional behaviour.
+
+   Type-only tests are allowed only for explicit type
+   requirements and must use the test type "type_check".
+
+   Never calculate expected results by copying the
+   potentially buggy implementation.
 2. Include normal, boundary, edge-case and
    exception tests where appropriate.
 3. Do not assume current implementation behaviour
@@ -289,8 +387,19 @@ Requirements:
 10. Do not modify the original source code.
 11. Do not use shell commands or subprocesses.
 12. Report assumptions and incomplete source coverage.
-13. Every planned test must have a corresponding
-    test function in the generated code.
+13. Write complete test_code first, then derive test_cases
+    from the actual test function names in that code.
+
+    Every test must be a top-level synchronous def test_ function.
+    Do not place tests inside classes or other functions.
+    Use one test_cases entry for each test function.
+    Names must match exactly, including the test_ prefix.
+    Do not rename functions after creating their metadata.
+    Avoid parameterized tests for now; use separate functions.
+
+    Ensure every test covers its documented expected behaviour.
+    Before returning JSON, compare both sets of test names
+    and fix any missing, extra or duplicate names.
 
 Return only a valid JSON object:
 
@@ -532,8 +641,19 @@ Planner findings:
 
                 raise ValueError(
                     f"Planned tests missing from generated code: "
-                    f"{missing_tests}"
+                    f"{missing_tests}. Extra generated tests: {extra_tests}"
                 )
+
+            if framework == "pytest":
+
+                weak_tests = self._find_weak_python_tests(
+                    syntax_tree, test_cases
+                )
+
+                if weak_tests:
+                    raise ValueError(
+                        f"Weak generated tests: {weak_tests}"
+                    )
 
             for test_name in extra_tests:
                 test_cases.append({
